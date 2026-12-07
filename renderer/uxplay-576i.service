@@ -1,0 +1,18 @@
+# 576i renderer: AirPlay (optional), slideshow and film frames on the SCART DPI
+# output. Falls back to the progressive receiver on failure.
+[Unit]
+Description=CRT 576i renderer and AirPlay receiver
+After=network.target avahi-daemon.service uxplay.service
+Wants=avahi-daemon.service
+Conflicts=uxplay.service
+OnFailure=uxplay.service
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/crt-video/crt-video.env
+ExecStart=/usr/local/libexec/crt-576i/start
+TimeoutStopSec=15
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

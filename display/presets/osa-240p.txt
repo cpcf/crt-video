@@ -1,0 +1,11 @@
+# crt-mode preset: osa-240p
+# OSA Electronics' published 240p timing for the RGBerry, converted to KMS parameters:
+# 9.6 MHz, 61.27 Hz, 16.30 kHz lines. HACTIVE is 450 on a Pi 2/3 and 480 on a Pi 4/400
+# (crt-mode substitutes it). Reference build: on the reference TV this mode rolled and broke
+# up; see docs/setup.md. Kept for TVs that want a 60 Hz-like signal.
+dtparam=i2c_arm=off
+dtoverlay=vc4-kms-dpi-generic
+dtparam=clock-frequency=9600000,hactive=@HACTIVE@,hfp=26,hsync=50,hbp=63
+dtparam=vactive=240,vfp=1,vsync=10,vbp=15
+dtparam=hsync-invert,vsync-invert,rgb666-padhi
+dtoverlay=audremap,pins_18_19

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Read-only check that a rebuilt vc4.ko can stand in for the stock module on this Pi.
+# It never loads a module, changes boot files, restarts a service or touches the display.
+#   bash check-module /path/to/vc4.ko
+set -euo pipefail
+module=${1:?usage: check-module PATH_TO_PATCHED_vc4.ko}
+kernel=$(uname -r)
+model=$(tr -d '\000' </proc/device-tree/model)
+printf 'Model: %s\nKernel: %s\n' "$model" "$kernel"
+case "$model" in
+  'Raspberry Pi 4'*|'Raspberry Pi 3'*) ;;  # includes the Pi 400
+  *) printf 'Untested model for this patch; continuing with ABI checks only.\n' >&2 ;;
+esac
+stock=$(/usr/sbin/modinfo -n vc4)
+case "$stock" in /lib/modules/"$kernel"/kernel/*|/usr/lib/modules/"$kernel"/kernel/*) ;;
+  *) printf 'Unexpected stock module path: %s (is an override already installed?)\n' "$stock" >&2; exit 1;; esac
+[[ $(/usr/sbin/modinfo -F vermagic "$module") == "$(/usr/sbin/modinfo -F vermagic "$stock")" ]] ||
+  { printf 'vermagic differs: the module was built for another kernel.\n' >&2; exit 1; }
+stock_versions=$(/usr/sbin/modprobe --show-modversions "$stock" | LC_ALL=C sort)
+new_versions=$(/usr/sbin/modprobe --show-modversions "$module" | LC_ALL=C sort)
+[[ -n $stock_versions && $stock_versions == "$new_versions" ]] ||
+  { printf 'Imported symbol CRCs differ from the stock module.\n' >&2; exit 1; }
+for initrd in /boot/firmware/initramfs8 /boot/firmware/initramfs_2712 /boot/initrd.img-"$kernel"; do
+  [[ -f $initrd ]] || continue
+  if lsinitramfs "$initrd" | grep -E '/vc4\.ko(\.|$)'; then
+    printf '%s contains a VC4 module, which would load before your override; review load order.\n' "$initrd" >&2
+    exit 1
+  fi
+done
+printf 'srcversion of the new module: %s\n' "$(/usr/sbin/modinfo -F srcversion "$module")"
+printf 'Stock path, vermagic, symbol CRCs and initramfs checks passed. Nothing was loaded.\n'

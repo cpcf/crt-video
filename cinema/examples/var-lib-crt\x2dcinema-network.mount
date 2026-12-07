@@ -1,0 +1,18 @@
+# Read-only SMB mount of the prepared CRT folder on your media server (docs/network-library.md).
+# Install both units in /etc/systemd/system/ and enable only the .automount.
+# Replace media-server and the share path. Guest access matches the reference build; for a
+# password-protected share use credentials=/etc/crt-cinema/smb-credentials (mode 0600) instead.
+[Unit]
+Description=Read-only CRT media from the media server
+Wants=network-online.target
+After=network-online.target
+# If the server is only reachable over a VPN such as Tailscale, also add its service here:
+# Wants=tailscaled.service
+# After=tailscaled.service
+
+[Mount]
+What=//media-server/crt
+Where=/var/lib/crt-cinema/network
+Type=cifs
+Options=guest,vers=3.0,ro,nosuid,nodev,noexec,soft,echo_interval=10,_netdev
+TimeoutSec=12

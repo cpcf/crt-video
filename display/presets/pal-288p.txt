@@ -1,0 +1,12 @@
+# crt-mode preset: pal-288p
+# 1350x288 progressive, 15.625 kHz lines, about 50.08 Hz. 27.609 MHz / (1350+78+150+189) = 15625 Hz;
+# 15625 / (288+3+3+18) = 50.08 Hz. Reference build: shown directly on the TV from a Pi 3; the Pi 4
+# boots in this mode before the 576i renderer takes over. The 576i renderer expects to start
+# from this mode (or 900x288 / 900x240).
+# GPIO 2/3 carry the adapter's syncs, so the ARM I2C bus must be off; GPIO 18/19 carry PWM audio.
+dtparam=i2c_arm=off
+dtoverlay=vc4-kms-dpi-generic
+dtparam=clock-frequency=27609000,hactive=1350,hfp=78,hsync=150,hbp=189
+dtparam=vactive=288,vfp=3,vsync=3,vbp=18
+dtparam=hsync-invert,vsync-invert,rgb666-padhi
+dtoverlay=audremap,pins_18_19

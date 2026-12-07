@@ -1,0 +1,45 @@
+#!/bin/bash
+# crt-mode: choose the Pi's boot video output. Takes effect after a reboot.
+#   crt-mode hdmi            HDMI only (for setting up on a normal monitor)
+#   crt-mode pal-288p        RGB SCART, 1350x288 at 50 Hz (reference default)
+#   crt-mode 240p            RGB SCART, 900x240 at 58.74 Hz
+#   crt-mode osa-240p        RGB SCART, OSA's stock 240p timing (61.27 Hz)
+#   crt-mode status          print the active preset name
+#   crt-mode list            list presets
+# Writes /boot/firmware/crt-mode.txt. Add these two lines at the end of config.txt once:
+#   [all]
+#   include crt-mode.txt
+# If /boot/firmware is mounted read-only it is remounted read-write for the write only.
+# Presets live in /usr/local/share/crt-video/presets (or next to this script in display/presets).
+set -euo pipefail
+F=${CRT_MODE_FILE:-/boot/firmware/crt-mode.txt}
+here=$(cd "$(dirname "$0")" && pwd)
+presets=/usr/local/share/crt-video/presets
+[[ -d $presets ]] || presets=$here/presets
+rw() {
+  if findmnt -no OPTIONS /boot/firmware 2>/dev/null | grep -q '^ro'; then
+    sudo mount -o remount,rw /boot/firmware
+    trap 'sync; sudo mount -o remount,ro /boot/firmware 2>/dev/null || true' EXIT
+  fi
+}
+# OSA's 240p timing uses 450 active pixels on a Pi 2/3 and 480 on a Pi 4 or Pi 400 ("Pi 4" matches both).
+model=$( (tr -d '\0' </proc/device-tree/model) 2>/dev/null || echo unknown)
+case "$model" in *"Pi 4"*) HACTIVE=480 ;; *) HACTIVE=450 ;; esac
+case "${1:-status}" in
+  status)
+    # No file yet (a fresh Pi) means HDMI; don't let pipefail turn that into an error.
+    name=$( { sed -n 's/^# crt-mode preset: //p' "$F" 2>/dev/null || true; } | head -1)
+    echo "${name:-hdmi}" ;;
+  list)
+    echo hdmi; for p in "$presets"/*.txt; do basename "$p" .txt; done ;;
+  hdmi)
+    rw
+    printf '# crt-mode: hdmi\n' | sudo tee "$F" >/dev/null
+    echo "crt-mode: hdmi (reboot to apply)" ;;
+  *)
+    src=$presets/$1.txt
+    [[ $1 =~ ^[a-z0-9-]+$ && -f $src ]] || { echo "usage: crt-mode hdmi|status|list|<preset>" >&2; exit 2; }
+    rw
+    sed "s/@HACTIVE@/$HACTIVE/" "$src" | sudo tee "$F" >/dev/null
+    echo "crt-mode: $1 for $model (reboot to apply)" ;;
+esac

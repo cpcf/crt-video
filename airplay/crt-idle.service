@@ -1,0 +1,17 @@
+[Unit]
+Description=Idle clock card on the CRT (tty1)
+After=systemd-user-sessions.service
+Conflicts=getty@tty1.service
+
+[Service]
+ExecStart=/usr/local/bin/crt-idle
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Environment=TERM=linux
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+# Progressive AirPlay receiver for UxPlay 1.73 built from source.
+# Install as /etc/systemd/system/uxplay.service, then add 85-scart-288p.conf as a drop-in
+# to scale the picture into the SCART raster. Also the fallback when the 576i renderer fails.
+[Unit]
+Description=UxPlay AirPlay receiver (CRT)
+After=network.target avahi-daemon.service
+Wants=avahi-daemon.service
+
+[Service]
+User=crt
+SupplementaryGroups=video render audio
+ExecStart=/usr/local/bin/uxplay-crt -n CRT -nh -fs -s 800x600@60 -fps 60 -v4l2 -bt709 -vsync no -as alsasink -reset 15
+Restart=always
+RestartSec=1
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

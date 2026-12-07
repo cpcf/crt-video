@@ -1,0 +1,34 @@
+[Unit]
+Description=CRT Cinema film playback
+After=local-fs.target sound.target uxplay-576i.service
+
+[Service]
+Type=exec
+User=crt-cinema
+Group=crt-cinema
+SupplementaryGroups=audio crt-control
+ExecStart=/usr/bin/python3 /opt/crt-cinema/crt-cinema.py
+Environment=CRT_CINEMA_ALSA=plughw:CARD=Headphones,DEV=0
+RuntimeDirectory=crt-cinema
+RuntimeDirectoryMode=0755
+StateDirectory=crt-cinema/state
+StateDirectoryMode=0700
+UMask=0022
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+DevicePolicy=closed
+DeviceAllow=char-alsa rw
+RestrictAddressFamilies=AF_UNIX
+CPUQuota=300%
+MemoryMax=600M
+
+[Install]
+WantedBy=multi-user.target

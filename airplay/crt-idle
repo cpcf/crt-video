@@ -1,0 +1,25 @@
+#!/bin/bash
+# Idle card on tty1 while no AirPlay stream is showing (UxPlay's video
+# plane covers it during a session). Dim, small, and it moves every
+# minute so nothing sits in one place on the CRT phosphor.
+set -u
+tput civis 2>/dev/null
+setterm --blank 0 --powersave off 2>/dev/null
+while :; do
+  cols=$(tput cols); rows=$(tput lines)
+  clock=$(figlet -f standard -w 200 "$(date +%H:%M)")
+  cw=$(awk '{ if (length > m) m = length } END { print m }' <<<"$clock")
+  ch=$(wc -l <<<"$clock")
+  label="CRT  ·  ready for AirPlay"
+  maxx=$(( cols - (cw > ${#label} ? cw : ${#label}) )); (( maxx < 1 )) && maxx=1
+  maxy=$(( rows - ch - 2 )); (( maxy < 1 )) && maxy=1
+  x=$(( RANDOM % maxx )); y=$(( RANDOM % maxy ))
+  printf '\e[2J\e[0m'
+  i=0
+  while IFS= read -r line; do
+    printf '\e[%d;%dH\e[2;37m%s' $((y + 1 + i)) $((x + 1)) "$line"
+    i=$((i + 1))
+  done <<<"$clock"
+  printf '\e[%d;%dH\e[2;32m%s\e[0m' $((y + ch + 2)) $((x + 1)) "$label"
+  sleep $(( 60 - 10#$(date +%S) ))
+done

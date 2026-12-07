@@ -1,0 +1,31 @@
+[Unit]
+Description=CRT Video controller (phone remote)
+After=local-fs.target
+
+[Service]
+Type=exec
+User=crt-control
+Group=crt-control
+ExecStart=/usr/bin/python3 /opt/crt-control/crt-control.py
+# CRT_CONTROL_ORIGIN=... (and any other CRT_CONTROL_* overrides) go here.
+EnvironmentFile=/etc/crt-control/origin.env
+RuntimeDirectory=crt-control
+RuntimeDirectoryMode=0755
+UMask=0022
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=7
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+CPUQuota=100%
+MemoryMax=320M
+
+[Install]
+WantedBy=multi-user.target

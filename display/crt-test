@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Show a calibration pattern on the SCART (DPI) output in its current progressive mode.
+
+  sudo crt-test grid --seconds 60       # grid, overscan, bars or black-level
+  crt-test bars --ppm > bars.ppm        # preview anywhere; no DRM, no services
+  crt-test grid --ppm --size 1350x288   # preview at another mode size
+
+The pattern is drawn at the DPI connector's active mode size. Running AirPlay
+services are stopped for the test and restarted afterwards."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+
+W, H = 450, 240  # replaced by the live mode (or --size)
+SERVICES = ('uxplay.service', 'uxplay-576i.service')
+PATTERNS = ('grid', 'overscan', 'bars', 'black-level')
+
+
+def pixel(pattern, x, y):
+    if pattern == 'grid':
+        # A 12 by 9 grid gives square cells on a correctly sized 4:3 raster.
+        if abs(x - W // 2) <= 1 or y == H // 2:
+            return 180, 180, 180
+        if x in {i * W // 12 for i in range(12)} or y in {i * H // 9 for i in range(9)} or x == W - 1 or y == H - 1:
+            return 105, 105, 105
+        return 18, 18, 18
+    if pattern == 'overscan':
+        for pct, color in ((0, (180, 180, 180)), (2, (180, 50, 50)), (5, (50, 180, 50)), (10, (60, 120, 200))):
+            dx, dy = W * pct // 100, H * pct // 100
+            if dx <= x < W - dx and dy <= y < H - dy and (x in (dx, W - dx - 1) or y in (dy, H - dy - 1)):
+                return color
+        return 18, 18, 18
+    if pattern == 'bars':
+        colors = ((180, 180, 180), (180, 180, 0), (0, 180, 180), (0, 180, 0), (180, 0, 180), (180, 0, 0), (0, 0, 180), (0, 0, 0))
+        return colors[x * len(colors) // W]
+    level = (0, 4, 8, 16, 32, 64)[x * 6 // W] if H // 4 <= y < 3 * H // 4 else 0
+    return level, level, level
+
+
+def render(pattern, ppm=False):
+    frame = bytearray(f'P6\n{W} {H}\n255\n'.encode() if ppm else b'')
+    for y in range(H):
+        for x in range(W):
+            r, g, b = pixel(pattern, x, y)
+            frame.extend((r, g, b) if ppm else (b, g, r, 0))
+    return frame
+
+
+def display(pattern, seconds):
+    if os.geteuid() != 0:
+        raise RuntimeError('Run with sudo (or use --ppm for a preview).')
+    global W, H
+    connectors = [p for p in Path('/sys/class/drm').glob('card*-DPI-*')
+                  if (p / 'status').read_text().strip() == 'connected']
+    modes = (connectors[0] / 'modes').read_text().split() if len(connectors) == 1 else []
+    if len(modes) != 1 or not re.fullmatch(r'\d+x\d+', modes[0]):
+        raise RuntimeError('Expected one connected DPI output with one progressive mode; run crt-mode and reboot.')
+    W, H = map(int, modes[0].split('x'))
+    listing = subprocess.check_output(['modetest', '-M', 'vc4', '-c'], text=True)
+    ids = re.findall(r'^\s*(\d+)\s+\d+\s+connected\s+DPI-\d+\s', listing, re.M)
+    if len(ids) != 1:
+        raise RuntimeError('Could not identify the RGBerry KMS connector.')
+    subprocess.run(['gst-inspect-1.0', 'kmssink'], check=True, stdout=subprocess.DEVNULL)
+    with tempfile.NamedTemporaryFile(prefix='crt-test-', dir='/run') as frame:
+        frame.write(render(pattern))
+        frame.flush()
+        active = [s for s in SERVICES if subprocess.run(['systemctl', 'is-active', '--quiet', s]).returncode == 0]
+        try:
+            for service in active:
+                subprocess.run(['systemctl', 'stop', service], check=True)
+            print(f'{pattern}: {seconds} seconds; Ctrl-C to exit.', flush=True)
+            subprocess.run([
+                'gst-launch-1.0', '-q',
+                'filesrc', f'location={frame.name}', '!', 'rawvideoparse', 'format=bgrx',
+                f'width={W}', f'height={H}', 'framerate=30/1', '!', 'imagefreeze',
+                f'num-buffers={seconds * 30}', '!', 'kmssink', 'driver-name=vc4',
+                f'connector-id={ids[0]}', 'can-scale=false',
+            ], check=True, timeout=seconds + 10)
+        finally:
+            for service in active:
+                subprocess.run(['systemctl', 'start', service], check=True)
+
+
+def interrupt(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+def main():
+    global W, H
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('pattern', nargs='?', choices=PATTERNS, default='grid')
+    parser.add_argument('--seconds', type=int, default=60, help='display duration (1–180)')
+    parser.add_argument('--ppm', action='store_true', help='write a preview to stdout; no DRM or services')
+    parser.add_argument('--size', default=f'{W}x{H}', help='preview size for --ppm (default %(default)s)')
+    args = parser.parse_args()
+    if not 1 <= args.seconds <= 180:
+        parser.error('--seconds must be between 1 and 180')
+    if args.ppm:
+        if not re.fullmatch(r'\d+x\d+', args.size):
+            parser.error('--size must look like 720x576')
+        W, H = map(int, args.size.split('x'))
+        sys.stdout.buffer.write(render(args.pattern, ppm=True))
+        return 0
+    if os.geteuid() != 0:
+        parser.exit(1, 'Run with sudo (or use --ppm for a preview).\n')
+    signal.signal(signal.SIGHUP, interrupt)
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        with open('/run/lock/crt-test.lock', 'a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError('A CRT test is already running.') from exc
+            display(args.pattern, args.seconds)
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f'crt-test: {exc}\n')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

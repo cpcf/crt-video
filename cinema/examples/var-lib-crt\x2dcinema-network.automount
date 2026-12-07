@@ -1,0 +1,8 @@
+[Unit]
+Description=Mount CRT media from the media server on demand
+
+[Automount]
+Where=/var/lib/crt-cinema/network
+
+[Install]
+WantedBy=multi-user.target

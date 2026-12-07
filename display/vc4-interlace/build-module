@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Build vc4.ko with interlaced DPI allowed, for a Raspberry Pi OS kernel. Run it on the Pi.
+#   bash display/vc4-interlace/build-module [KERNEL]     (default: the running kernel)
+# Installs that kernel's headers, downloads its Raspberry Pi OS source package into $WORK
+# (default ~/vc4-build; about 1.5 GB while building, removed afterwards), applies
+# vc4-dpi-allow-interlace.patch and builds only the vc4 driver. Writes $WORK/vc4.ko and prints
+# its srcversion.
+# The module itself isn't installed; see README.md for checking and installing it.
+set -euo pipefail
+kernel=${1:-$(uname -r)}
+patch=$(cd "$(dirname "$0")" && pwd)/vc4-dpi-allow-interlace.patch
+work=${WORK:-$HOME/vc4-build}
+sudo=$([[ $EUID -eq 0 ]] || echo sudo)
+
+if ! grep -rqs '^deb-src .*archive.raspberrypi.com' /etc/apt/sources.list /etc/apt/sources.list.d/; then
+  echo "deb-src http://archive.raspberrypi.com/debian $(. /etc/os-release && echo "$VERSION_CODENAME") main" | $sudo tee /etc/apt/sources.list.d/raspi-src.list >/dev/null
+fi
+$sudo apt-get update -qq
+$sudo apt-get install -y -qq build-essential dpkg-dev quilt kmod "linux-headers-$kernel"
+version=$(dpkg-query -W -f='${Version}' "linux-headers-$kernel")
+
+mkdir -p "$work" && cd "$work"
+rm -rf linux-*/
+apt-get source -qq "linux=$version"
+cd linux-*/
+patch -p1 < "$patch"
+cd drivers/gpu/drm/vc4
+# The trace header is included relative to the kernel tree, which an out-of-tree build doesn't have.
+make -C "/lib/modules/$kernel/build" M="$PWD" CFLAGS_vc4_trace_points.o="-I$PWD/../.." modules -j"$(nproc)"
+cp vc4.ko "$work/vc4.ko"
+cd "$work" && rm -rf linux-*/ linux_*
+echo "Built $work/vc4.ko for $(modinfo -F vermagic vc4.ko)"
+echo "srcversion: $(modinfo -F srcversion vc4.ko)"

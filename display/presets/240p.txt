@@ -1,0 +1,10 @@
+# crt-mode preset: 240p
+# 900x240 progressive, 15.625 kHz lines, about 58.74 Hz. 18.40625 MHz / (900+52+100+126) = 15625 Hz;
+# 15625 / (240+1+10+15) = 58.74 Hz. Reference build: the Pi 3's AirPlay default for a while.
+# Vertical timing is OSA's 240p timing; only the horizontal timing differs.
+dtparam=i2c_arm=off
+dtoverlay=vc4-kms-dpi-generic
+dtparam=clock-frequency=18406250,hactive=900,hfp=52,hsync=100,hbp=126
+dtparam=vactive=240,vfp=1,vsync=10,vbp=15
+dtparam=hsync-invert,vsync-invert,rgb666-padhi
+dtoverlay=audremap,pins_18_19

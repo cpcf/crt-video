@@ -1,0 +1,30 @@
+#!/bin/bash
+# Run UxPlay for the CRT.
+# - Picks the video output: the DPI connector (SCART adapter) when crt-mode is a
+#   SCART preset, otherwise kmssink's default (HDMI).
+# - When a mirroring client disconnects, exits so systemd restarts it.
+#   Restarting frees the DRM plane, which clears the frozen last frame.
+set -u
+# kmssink can't start without a connected display (UxPlay 1.73 then exits at
+# startup), so wait quietly until HDMI or the DPI HAT shows as connected.
+until grep -qx connected /sys/class/drm/card*-{HDMI,DPI}-*/status 2>/dev/null; do
+  [ -z "${waited:-}" ] && echo "uxplay-crt: no display connected; waiting" && waited=1
+  sleep 10
+done
+SINK="kmssink"
+if [ "$(/usr/local/bin/crt-mode status)" != hdmi ]; then
+  id=$(modetest -M vc4 -c 2>/dev/null | awk '$3=="connected" && $4 ~ /^DPI/ {print $1; exit}')
+  [ -n "$id" ] && SINK="kmssink connector-id=$id"
+fi
+echo "uxplay-crt: video sink: $SINK"
+# Prefer a source build in /usr/local (1.73.x in the reference build) over the distro package.
+UXPLAY=/usr/local/bin/uxplay; [ -x "$UXPLAY" ] || UXPLAY=/usr/bin/uxplay
+coproc UX { exec /usr/bin/stdbuf -oL -eL "$UXPLAY" "$@" -vs "$SINK" 2>&1; }
+while IFS= read -r line <&"${UX[0]}"; do
+  echo "$line"
+  case "$line" in
+    *"Connection closed for socket"*) echo "uxplay-crt: client gone, restarting to clear screen"; kill "$UX_PID" 2>/dev/null; break ;;
+  esac
+done
+wait "$UX_PID" 2>/dev/null
+exit 0
