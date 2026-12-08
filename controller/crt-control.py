@@ -55,7 +55,11 @@ ASSETS = {'/': ('index.html', 'text/html; charset=utf-8'),
           '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
           '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'),
           '/icon.png': ('icon.png', 'image/png'),
+          '/fonts/nunito.woff2': ('fonts/nunito.woff2', 'font/woff2'),
           '/fonts/archivo.woff2': ('fonts/archivo.woff2', 'font/woff2')}
+ASSETS.update({f'/soft/{name}.webp': (f'soft/{name}.webp', 'image/webp')
+               for name in ('library', 'ruler', 'rocker', 'previous', 'next', 'sound',
+                            'library-shell', 'library-blank')})
 CACHEABLE = ('/fonts/', '/icon.png')
 
 

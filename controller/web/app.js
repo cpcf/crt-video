@@ -10,6 +10,7 @@ const ICONS = {
   tv: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12.5" rx="2.5"/><path d="M9 20.5h6"/></svg>',
   phones: '<svg viewBox="0 0 24 24"><path d="M4.5 15.5V12a7.5 7.5 0 0 1 15 0v3.5"/><rect x="3.5" y="14" width="4.5" height="6.5" rx="1.6" fill="currentColor"/><rect x="16" y="14" width="4.5" height="6.5" rx="1.6" fill="currentColor"/></svg>',
 };
+const ROCKER_PAUSE = '<svg class="solid" viewBox="0 0 28 28"><rect x="3" y="1" width="8.3" height="26" rx="1.15"/><rect x="17" y="1" width="8.3" height="26" rx="1.15"/></svg>';
 
 let catalog = [];          // catalogue titles: {kind, title, year, folder, art, overview, ...}
 let cinema = null;         // /api/cinema status: {current, films, outputs, output}
@@ -17,8 +18,11 @@ let titles = [];           // joined view used for rendering
 let scope = localStorage.getItem("crt-scope") === "all" ? "all" : "crt";
 let tab = "all";
 let busy = false;
+let commandVersion = 0;
 let pollTimer;
-let openTitle = null;      // title key shown in the box sheet
+let openTitle = null;
+let libraryTrigger = null;
+let libraryScroll = 0;
 
 // --- helpers -----------------------------------------------------------------
 
@@ -40,6 +44,11 @@ function clock(seconds) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
 }
+function tapeClock(seconds) {
+  const s = Math.max(0, Math.floor(seconds ?? 0));
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]
+    .map(part => String(part).padStart(2, "0")).join(":");
+}
 function minutes(seconds) {
   const m = Math.round(seconds / 60);
   return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
@@ -51,12 +60,14 @@ function art(title, extra = "") {
   const box = el("span", { class: `art ${extra}`.trim() });
   const src = title.art ? `/art/${title.art}.jpg` : title.still ? `/cinema/still/${encodeURIComponent(title.still)}` : null;
   if (!title.art && title.still) box.classList.add("still");
-  const initial = el("span", { class: "initial", "aria-hidden": "true" }, sortKey(title.title).charAt(0).toUpperCase());
+  const initial = el("span", { class: "initial", "aria-hidden": "true",
+    html: '<svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="1.5"/><path d="M6 18l2-3h8l2 3M7 12h10"/><circle cx="7" cy="11" r="1.4"/><circle cx="17" cy="11" r="1.4"/></svg>' });
+  box.append(initial);
   if (src) {
-    const img = el("img", { src, alt: "", loading: "lazy", decoding: "async" });
-    img.addEventListener("error", () => { img.remove(); box.append(initial); }, { once: true });
+    const img = el("img", { src, alt: "", loading: extra === "jacket" ? "lazy" : "eager", decoding: "async" });
+    img.addEventListener("load", () => { img.classList.add("loaded"); initial.hidden = true; }, { once: true });
     box.append(img);
-  } else box.append(initial);
+  }
   return box;
 }
 
@@ -151,13 +162,13 @@ function renderCounter() {
     const where = t.kind === "series" ? `${code(film)}${film.episode_title ? ` · ${film.episode_title}` : ""}` : null;
     const status = target.position > 0 ? `${minutes(left)} left` : target.again ? "Watch the last episode again" : "Up next";
     const play = el("button", {
-      type: "button", class: "slip-play", html: ICONS.play,
+      type: "button", class: "soft-key slip-play", html: ICONS.play,
       "aria-label": `${target.position > 0 ? "Resume" : "Play"} ${t.title}${where ? ` ${where}` : ""}`,
-      onclick: event => send({ cmd: "play", film: film.id, ...(target.position ? {} : { position: 0 }) }, event.currentTarget),
+      onclick: event => send({ cmd: "play", film: film.id, ...(target.position ? {} : { position: 0 }) }, event.currentTarget, true),
     });
     return el("div", { class: "slip" },
-      el("button", { type: "button", class: "slip-open", onclick: () => openBox(t.key) },
-        art(t),
+      el("button", { type: "button", class: "slip-open", "data-title-key": t.key, onclick: e => openBox(t.key, e.currentTarget) },
+        art(t, "resume-cover"),
         el("span", {},
           el("b", {}, t.title),
           el("small", {}, [where, status].filter(Boolean).join(" · ")),
@@ -174,17 +185,14 @@ function barFill(fraction) {
 
 function renderCatalogue() {
   const q = $("#q").value.trim().toLowerCase();
+  $("#counter").toggleAttribute("data-searching", Boolean(q));
   const playing = playingKey();
   const list = titles
     .filter(t => scope === "all" || playable(t))
     .filter(t => tab === "all" || t.kind === tab)
     .filter(t => !q || t.title.toLowerCase().includes(q));
   const out = [];
-  let letter = "";
   for (const t of list) {
-    const first = sortKey(t.title).charAt(0).toUpperCase();
-    const L = /[A-Z]/.test(first) ? first : "#";
-    if (L !== letter) { letter = L; out.push(el("li", { class: "letter", "aria-hidden": "true" }, L)); }
     const bits = [t.year];
     if (t.kind === "series") {
       bits.push(t.crt ? `${t.crt.length} of ${t.episodes ?? t.crt.length} episodes` : t.episodes ? `${t.episodes} episodes` : "Series");
@@ -193,9 +201,12 @@ function renderCatalogue() {
       : playable(t) ? null
       : el("span", { class: "tag" }, t.crt ? "Unavailable" : "Browse only");
     out.push(el("li", {}, el("button", {
-      type: "button", class: `entry${playable(t) ? "" : " out"}`, "aria-current": playing === t.key ? "true" : null,
-      onclick: () => openBox(t.key),
-    }, art(t), el("span", {}, el("b", {}, t.title), el("small", {}, bits.filter(Boolean).join(" · "))), tag)));
+      type: "button", class: `soft-key entry${playable(t) ? "" : " out"}`,
+      "aria-pressed": String(openTitle === t.key),
+      "aria-controls": "box",
+      "data-title-key": t.key,
+      onclick: e => openBox(t.key, e.currentTarget),
+    }, art(t, "jacket"), el("span", { class: "entry-title" }, el("b", {}, t.title), el("small", {}, bits.filter(Boolean).join(" · "))), tag)));
   }
   if (!list.length) {
     const hint = q && scope === "crt" && titles.some(t => t.title.toLowerCase().includes(q))
@@ -206,44 +217,55 @@ function renderCatalogue() {
 }
 
 function renderAll() {
+  const focused = document.activeElement;
   join();
+  if (openTitle && !titles.some(title => title.key === openTitle)) showLibrary();
   renderCounts();
   renderCounter();
   renderCatalogue();
   if (openTitle && !$("#box").hidden) fillBox(openTitle, true);
   renderNow();
+  if (focused?.dataset.titleKey && !focused.isConnected) {
+    const replacement = [...document.querySelectorAll("[data-title-key]")]
+      .find(button => button.dataset.titleKey === focused.dataset.titleKey && button.className === focused.className);
+    (replacement ?? $("#q")).focus({ preventScroll: true });
+  }
 }
 
 // --- the box (title details) ---------------------------------------------------
 
-function openBox(key) {
+function openBox(key, trigger) {
   openTitle = key;
+  libraryTrigger = trigger;
   fillBox(key);
-  openSheet($("#box"));
+  showView("title", $("#box-title"));
 }
 
 function fillBox(key, refresh = false) {
   const t = titles.find(x => x.key === key);
   if (!t) return;
   const box = $("#box");
-  const scroll = box.scrollTop;
+  const snapshot = JSON.stringify([t, cinema?.current?.film]);
+  if (refresh && box.dataset.snapshot === snapshot) return;
+  box.dataset.snapshot = snapshot;
+  const isExpanded = refresh && box.querySelector(".overview:not(.clamped)");
+  const message = refresh ? box.querySelector(".feedback")?.textContent : "";
   const facts = [t.year, t.kind === "film" ? (t.crt ? minutes(t.crt.duration) : t.runtime && `${t.runtime} min`) : t.episodes && `${t.episodes} episodes`, t.rating, ...(t.genres ?? []).slice(0, 2)]
     .filter(Boolean).map(f => el("span", {}, String(f)));
   const overview = el("p", { class: "overview clamped" }, t.overview ?? "");
   const more = t.overview && t.overview.length > 260
     ? el("button", { type: "button", class: "more", onclick: e => { overview.classList.remove("clamped"); e.currentTarget.remove(); } }, "Read more")
     : null;
-  if (!more) overview.classList.remove("clamped");
-  box.replaceChildren(
-    el("div", { class: "grip" }),
+  if (!more || isExpanded) overview.classList.remove("clamped");
+  $("#box-content").replaceChildren(
     el("div", { class: "box" },
       art(t, "box-cover"),
       el("div", { class: "box-head" },
-        el("h2", { id: "box-title" }, t.title),
+        el("h2", { id: "box-title", tabindex: "-1" }, t.title),
         facts.length ? el("div", { class: "facts" }, facts) : null,
         t.tagline ? el("p", { class: "tagline" }, t.tagline) : null)),
-    el("div", { class: "box-back" }, t.overview ? [overview, more] : null, actionsFor(t)));
-  if (refresh) box.scrollTop = scroll;
+    el("div", { class: "box-back" }, t.overview ? [overview, isExpanded ? null : more] : null, actionsFor(t)),
+    el("p", { class: "feedback", role: "alert" }, message));
 }
 
 function actionsFor(t) {
@@ -255,7 +277,7 @@ function actionsFor(t) {
   if (!Array.isArray(t.crt)) {
     const film = t.crt;
     if (playing?.film === film.id) {
-      return el("button", { type: "button", class: "cta", onclick: () => { closeSheets(); openPlayer(); } }, "Playing now: show controls");
+      return el("button", { type: "button", class: "cta", onclick: openPlayer }, "Playing now: show controls");
     }
     const resume = film.resume > 0;
     return [
@@ -290,7 +312,7 @@ function actionsFor(t) {
         el("span", { class: "name" }, ep.episode_title || `Episode ${ep.episode}`),
         el("small", {}, current ? "Playing now" : ep.resume ? `Stopped at ${clock(ep.resume)} of ${clock(ep.duration)}` : minutes(ep.duration))),
       current
-        ? el("button", { type: "button", onclick: () => { closeSheets(); openPlayer(); } }, "Controls")
+        ? el("button", { type: "button", onclick: openPlayer }, "Controls")
         : el("button", { type: "button", "aria-label": `${ep.available === false ? "Offline" : ep.resume ? "Resume" : "Play"} ${code(ep)}`, disabled: ep.available === false, onclick: e => send({ cmd: "play", film: ep.id }, e.currentTarget, true) }, ep.available === false ? "Offline" : ep.resume ? "Resume" : "Play")));
   }
   nodes.push(...lists);
@@ -299,54 +321,53 @@ function actionsFor(t) {
   return nodes;
 }
 
-// --- sheets ----------------------------------------------------------------------
+// --- remote and library -------------------------------------------------------
 
-let lastFocus = null;
-function openSheet(sheet) {
-  if (!document.querySelector(".sheet.open")) lastFocus = document.activeElement;
-  for (const other of document.querySelectorAll(".sheet.open")) if (other !== sheet) { other.classList.remove("open"); other.hidden = true; }
-  const scrim = $("#scrim");
-  scrim.hidden = false;
-  sheet.hidden = false;
-  document.body.classList.add("locked");
-  requestAnimationFrame(() => { scrim.classList.add("open"); sheet.classList.add("open"); });
-  sheet.scrollTop = 0;
-  setTimeout(() => sheet.querySelector("button:not(.more), select")?.focus({ preventScroll: true }), 60);
+function showView(view, focus = null) {
+  const store = $("#store");
+  if (store.dataset.view === "library") libraryScroll = window.scrollY;
+  store.dataset.view = view;
+  $("#player").hidden = view !== "remote";
+  $("#library-view").hidden = view === "remote";
+  $(".library").hidden = view !== "library";
+  $("#box").hidden = view !== "title";
+  if (focus) {
+    window.scrollTo(0, view === "library" ? libraryScroll : 0);
+    focus.focus({ preventScroll: true });
+  }
 }
-function closeSheets() {
-  const open = [...document.querySelectorAll(".sheet.open")];
-  if (!open.length) return;
-  $("#scrim").classList.remove("open");
-  for (const sheet of open) sheet.classList.remove("open");
-  document.body.classList.remove("locked");
+
+function showLibrary() {
+  const key = libraryTrigger?.dataset.titleKey;
+  const triggerClass = libraryTrigger?.matches(".slip-open") ? ".slip-open" : ".entry";
+  const replacement = key && [...document.querySelectorAll(triggerClass)]
+    .find(button => button.dataset.titleKey === key);
   openTitle = null;
-  setTimeout(() => {
-    if (!document.querySelector(".sheet.open")) {
-      $("#scrim").hidden = true;
-      for (const sheet of open) sheet.hidden = true;
-    }
-  }, 420);
-  lastFocus?.focus?.({ preventScroll: true });
+  showView("library", replacement || $("#library-title"));
+  for (const button of document.querySelectorAll(".entry[aria-pressed=true]")) {
+    button.setAttribute("aria-pressed", "false");
+  }
 }
-$("#scrim").addEventListener("click", closeSheets);
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheets(); });
-// Swipe a sheet down by its top to dismiss it.
-for (const sheet of document.querySelectorAll(".sheet")) {
-  let startY = null;
-  sheet.addEventListener("touchstart", e => { startY = sheet.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
-  sheet.addEventListener("touchmove", e => {
-    if (startY == null) return;
-    const dy = e.touches[0].clientY - startY;
-    if (dy > 0) { sheet.style.transition = "none"; sheet.style.transform = `translateY(${dy}px)`; }
-  }, { passive: true });
-  sheet.addEventListener("touchend", e => {
-    if (startY == null) return;
-    const dy = e.changedTouches[0].clientY - startY;
-    sheet.style.transition = sheet.style.transform = "";
-    startY = null;
-    if (dy > 110) closeSheets();
-  });
+
+function openPlayer() {
+  openTitle = null;
+  showView("remote", $("#browse"));
 }
+
+$("#browse").addEventListener("click", showLibrary);
+$("#shelves-back").addEventListener("click", showLibrary);
+$("#remote-back").addEventListener("click", openPlayer);
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || $("#settings").open) return;
+  if ($("#store").dataset.view === "title") showLibrary();
+  else if ($("#store").dataset.view === "library") openPlayer();
+});
+$("#settings-open").addEventListener("click", () => {
+  pictureDraft = null;
+  $("#settings-feedback").textContent = "";
+  renderPicture();
+  $("#settings").showModal();
+});
 
 // --- now playing + player ----------------------------------------------------------------
 
@@ -367,74 +388,97 @@ function outputName(id) {
 }
 
 let renderedArt = "";
+function setText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+
 function renderNow() {
   const info = currentInfo();
+  const active = Boolean(info && info.current.state !== "ended");
+  const player = $("#player");
   const bar = $("#now");
-  if (!info || info.current.state === "ended") {
-    bar.hidden = true;
-    if (!$("#player").hidden) closeSheets();
+  const seek = $("#seek");
+  bar.hidden = !active;
+  seek.disabled = !active;
+  $("#settings-open").disabled = !active;
+  for (const button of document.querySelectorAll("[data-skip]")) button.disabled = !active;
+
+  const current = active ? info.current : null;
+  const output = (current?.output ?? cinema?.output) === "headphones" ? "headphones" : "tv";
+  renderOutputs(output);
+  if (!current) {
+    if ($("#settings").open) $("#settings").close();
+    player.dataset.state = cinema ? "idle" : "connecting";
+    setText($("#player-title"), "CRT Video");
+    setText($("#player-state"), cinema ? "Nothing playing" : "Connecting");
+    setText($("#toggle-label"), "Pick a title");
+    $("#toggle").setAttribute("aria-label", "Pick a title");
+    $("#toggle-icon").innerHTML = ICONS.play;
+    $("#toggle-icon").dataset.icon = ICONS.play;
+    seek.value = "0";
+    $("#seek-track").style.setProperty("--p", "0%");
+    setText($("#pos"), "00:00:00");
+    setText($("#dur"), "00:00:00");
     return;
   }
-  const { current, title, heading, sub } = info;
-  bar.hidden = false;
+
+  const { title, heading, sub } = info;
+  const paused = current.state === "paused";
+  const stateText = current.error ? `Stopped: ${current.error}` : STATES[current.state] ?? current.state;
+  const filmLabel = sub ? `${heading} (${sub})` : heading;
+  player.dataset.state = current.error ? "error" : current.state;
+  setText($("#player-title"), filmLabel);
+  setText($("#player-state"), stateText);
+  setText($("#now-title"), heading);
+  setText($("#now-state"), current.error ? "Playback error" : paused ? "Paused" : "Now playing");
+  setText($("#now-sub"), [sub, `${clock(current.position)} / ${clock(current.duration)}`].filter(Boolean).join(" · "));
+  $("#now-open").setAttribute("aria-label", `${heading}. Show playback controls`);
+
   const artKey = title?.key ?? current.film;
   if (renderedArt !== artKey) {
     renderedArt = artKey;
-    const t = title ?? { title: heading, still: current.film };
-    $("#now-art").replaceWith(Object.assign(art(t), { id: "now-art" }));
-    $("#player-art").replaceWith(Object.assign(art(t), { id: "player-art" }));
+    $("#now-art").replaceWith(Object.assign(art(title ?? { title: heading, still: current.film }), { id: "now-art" }));
   }
-  const paused = current.state === "paused";
-  const stateText = current.error ? `Stopped: ${current.error}` : STATES[current.state] ?? current.state;
-  $("#now-title").textContent = heading;
-  $("#now-sub").textContent = [sub, paused ? "Paused" : null, `${clock(current.position)} / ${clock(current.duration)}`].filter(Boolean).join(" · ");
-  $("#now-progress").style.width = `${Math.min(100, 100 * current.position / Math.max(1, current.duration))}%`;
-  $("#now-open").setAttribute("aria-label", `${heading}. Show playback controls`);
+  const action = paused ? "Resume" : "Pause";
   const toggleIcon = paused ? ICONS.play : ICONS.pause;
-  for (const button of [$("#now-toggle"), $("#toggle")]) {
-    if (button.dataset.icon !== toggleIcon) { button.innerHTML = toggleIcon; button.dataset.icon = toggleIcon; }
-    button.setAttribute("aria-label", paused ? "Resume" : "Pause");
+  for (const [icon, markup] of [[$("#now-toggle"), toggleIcon], [$("#toggle-icon"), paused ? ICONS.play : ROCKER_PAUSE]]) {
+    if (icon.dataset.icon !== markup) {
+      icon.innerHTML = markup;
+      icon.dataset.icon = markup;
+    }
   }
-  // The session's actual output; it falls back to the TV if the headphones are off.
-  const out = (current.output ?? cinema.output) === "headphones" ? "headphones" : "tv";
-  const outIcon = out === "headphones" ? ICONS.phones : ICONS.tv;
-  const nowOut = $("#now-out");
-  if (nowOut.dataset.icon !== outIcon) { nowOut.innerHTML = outIcon; nowOut.dataset.icon = outIcon; }
-  const other = out === "tv" ? "headphones" : "tv";
+  setText($("#toggle-label"), action);
+  $("#toggle").setAttribute("aria-label", action);
+  $("#now-toggle").setAttribute("aria-label", action);
+  $("#now-out").innerHTML = output === "headphones" ? ICONS.phones : ICONS.tv;
+  const other = output === "tv" ? "headphones" : "tv";
   const otherAvailable = other === "tv" || cinema.outputs?.some(o => o.id === "headphones");
-  nowOut.setAttribute("aria-label", `Sound: ${outputName(out)}. ${otherAvailable ? `Switch to ${outputName(other)}` : "Connect headphones"}`);
+  $("#now-out").setAttribute("aria-label", `Sound: ${outputName(output)}. ${otherAvailable ? `Switch to ${outputName(other)}` : "Connect headphones"}`);
 
-  // Player sheet
-  const state = $("#player-state");
-  state.textContent = stateText;
-  state.classList.toggle("error", Boolean(current.error));
-  $("#player-title").textContent = heading;
-  $("#player-sub").textContent = sub;
-  const seek = $("#seek");
-  if (!seek.matches(":active") && !seek.dataset.dragging) {
-    seek.max = String(Math.max(1, Math.floor(current.duration)));
+  const duration = Math.max(1, Math.floor(current.duration));
+  if (!seek.dataset.dragging) {
+    seek.max = String(duration);
     seek.value = String(Math.floor(current.position));
   }
-  seek.style.setProperty("--p", `${100 * Number(seek.value) / Math.max(1, Number(seek.max))}%`);
-  $("#pos").textContent = clock(seek.dataset.dragging ? Number(seek.value) : current.position);
-  $("#dur").textContent = `−${clock(current.duration - (seek.dataset.dragging ? Number(seek.value) : current.position))}`;
-  renderOutputs(out);
+  const position = seek.dataset.dragging ? Number(seek.value) : current.position;
+  const progress = Math.min(1, Math.max(0, position / duration));
+  $("#seek-track").style.setProperty("--p", `${100 * progress}%`);
+  seek.setAttribute("aria-valuetext", `${tapeClock(position)} of ${tapeClock(current.duration)}`);
+  $("#now-progress").style.transform = `scaleX(${progress})`;
+  setText($("#pos"), tapeClock(position));
+  setText($("#dur"), tapeClock(current.duration));
   renderTracks(info);
   renderPicture();
 }
 
 function renderOutputs(active) {
-  const wrap = $("#outputs");
-  const headphones = cinema.outputs?.find(o => o.id === "headphones");
-  const key = JSON.stringify([active, headphones?.name ?? null, busy]);
-  if (wrap.dataset.key === key) return;
-  wrap.dataset.key = key;
-  wrap.replaceChildren(
-    el("button", { type: "button", html: ICONS.tv, "aria-pressed": String(active === "tv"), onclick: e => setOutput("tv", e.currentTarget) }, "TV"),
-    el("button", {
-      type: "button", html: ICONS.phones, "aria-pressed": String(active === "headphones"),
-      disabled: busy, onclick: e => setOutput("headphones", e.currentTarget),
-    }, headphones?.name ?? "Connect headphones"));
+  for (const button of $("#outputs").querySelectorAll("[data-output]")) {
+    const output = button.dataset.output;
+    const available = output === "tv" || cinema?.outputs?.some(o => o.id === output);
+    button.disabled = !cinema;
+    button.setAttribute("aria-pressed", String(active === output));
+    button.setAttribute("aria-label", available ? outputName(output) : "Connect headphones");
+  }
 }
 
 function audioLabel(track, index, all) {
@@ -491,29 +535,31 @@ $("#picture-form").addEventListener("submit", async e => {
   renderPicture();
 });
 
-function openPlayer() {
-  pictureDraft = null;
-  $("#player-feedback").textContent = "";
-  renderNow();
-  openSheet($("#player"));
-}
-
 // --- commands --------------------------------------------------------------------
 
-async function send(request, button = null, closeAfter = false) {
+async function send(request, button = null, showPlayback = false) {
   if (busy) return;
   busy = true;
+  commandVersion += 1;
   button?.setAttribute("aria-busy", "true");
   $("#player-feedback").textContent = "";
+  $("#settings-feedback").textContent = "";
   try {
     const data = await api("/api/cinema", { method: "POST", body: JSON.stringify(request) });
-    cinema = data;
     if (data.ok === false) throw new Error(data.error ?? "That didn't work.");
-    if (closeAfter) closeSheets();
+    cinema = data;
+    if (request.cmd === "stop") {
+      $("#settings").close();
+      $("#toggle").focus({ preventScroll: true });
+    } else if (request.cmd === "play" && showPlayback) {
+      openPlayer();
+    }
   } catch (error) {
     const message = error.name === "AbortError" || error instanceof TypeError
       ? "Couldn't reach the CRT Pi. Check it's on, then try again." : error.message;
-    if (!$("#player").hidden) $("#player-feedback").textContent = message;
+    if ($("#settings").open) $("#settings-feedback").textContent = message;
+    else if (!$("#player").hidden) $("#player-feedback").textContent = message;
+    else if (openTitle) $("#box-content .feedback").textContent = message;
     else showBanner(message);
   } finally {
     busy = false;
@@ -540,7 +586,37 @@ function showBanner(text) {
 
 $("#now-open").addEventListener("click", openPlayer);
 $("#now-toggle").addEventListener("click", e => send({ cmd: cinema?.current?.state === "paused" ? "resume" : "pause" }, e.currentTarget));
-$("#toggle").addEventListener("click", e => send({ cmd: cinema?.current?.state === "paused" ? "resume" : "pause" }, e.currentTarget));
+// Match taps to the molded silhouette while keeping native keyboard activation.
+const rockerSkin = $("#rocker-skin");
+const hitResolution = 80;
+let rockerAlpha;
+function readRockerAlpha() {
+  if (!rockerSkin.naturalWidth) return;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = hitResolution;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.drawImage(rockerSkin, 0, 0, hitResolution, hitResolution);
+  rockerAlpha = ctx.getImageData(0, 0, hitResolution, hitResolution).data;
+}
+if (rockerSkin.complete) readRockerAlpha();
+else rockerSkin.addEventListener("load", readRockerAlpha, { once: true });
+
+$("#toggle").addEventListener("click", e => {
+  if (e.detail && rockerAlpha) {
+    const bounds = rockerSkin.getBoundingClientRect();
+    const x = Math.floor(hitResolution * (e.clientX - bounds.left) / bounds.width);
+    const y = Math.floor(hitResolution * (e.clientY - bounds.top) / bounds.height);
+    if (x < 0 || y < 0 || x >= hitResolution || y >= hitResolution ||
+        rockerAlpha[(y * hitResolution + x) * 4 + 3] < 64) return;
+  }
+  const state = cinema?.current?.state;
+  if (!state || state === "ended") showLibrary();
+  else send({ cmd: state === "paused" ? "resume" : "pause" }, e.currentTarget);
+});
+for (const button of $("#outputs").querySelectorAll("[data-output]")) {
+  button.addEventListener("click", () => setOutput(button.dataset.output, button));
+}
 $("#now-out").addEventListener("click", e => {
   const next = (cinema?.current?.output ?? cinema?.output) === "headphones" ? "tv" : "headphones";
   setOutput(next, e.currentTarget);
@@ -548,9 +624,10 @@ $("#now-out").addEventListener("click", e => {
 for (const button of document.querySelectorAll("[data-skip]")) {
   button.addEventListener("click", e => send({ cmd: "skip", delta: Number(button.dataset.skip) }, e.currentTarget));
 }
-$("#stop").addEventListener("click", e => send({ cmd: "stop" }, e.currentTarget, true));
+$("#stop").addEventListener("click", e => send({ cmd: "stop" }, e.currentTarget));
 const seek = $("#seek");
 seek.addEventListener("input", () => { seek.dataset.dragging = "1"; renderNow(); });
+seek.addEventListener("pointercancel", () => { delete seek.dataset.dragging; renderNow(); });
 seek.addEventListener("change", () => {
   delete seek.dataset.dragging;
   send({ cmd: "seek", position: Number(seek.value) });
@@ -585,8 +662,12 @@ $("#q").addEventListener("keydown", e => { if (e.key === "Enter") e.currentTarge
 
 let lastKey = "";
 async function poll() {
+  if (busy) return;
+  const version = commandVersion;
+  const connection = $("#connection");
   try {
     const data = await api("/api/cinema");
+    if (version !== commandVersion || busy) return;
     // Full re-render only when the library or resume points change; progress updates are cheap.
     const key = JSON.stringify([data.films.map(f => [f.id, f.resume, f.last, f.available]), data.current?.film, data.current?.state, data.current?.error, data.network, data.output, data.outputs]);
     if (data.current?.error && data.current.error !== cinema?.current?.error) showBanner(data.current.error);
@@ -594,7 +675,16 @@ async function poll() {
     if (key !== lastKey) { lastKey = key; renderAll(); } else renderNow();
     $("#banner").hidden = $("#banner").dataset.offline !== "1" ? $("#banner").hidden : true;
     delete $("#banner").dataset.offline;
+    if (connection.dataset.state !== "online") {
+      connection.dataset.state = "online";
+      connection.textContent = "CRT connected";
+    }
   } catch {
+    if (version !== commandVersion || busy) return;
+    if (connection.dataset.state !== "offline") {
+      connection.dataset.state = "offline";
+      connection.textContent = "CRT offline";
+    }
     const banner = $("#banner");
     banner.textContent = "Can't reach the CRT Pi. Retrying…";
     banner.hidden = false;

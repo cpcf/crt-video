@@ -46,4 +46,4 @@ Runs without a Pi or TV. Needs Python 3.10+, a C compiler, ffmpeg with libx264 a
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The Archivo font in `controller/web/fonts/` is under the SIL Open Font License (`OFL.txt`). The VC4 kernel module change is GPL-2.0, like the kernel it modifies.
+MIT, see [LICENSE](LICENSE). The fonts in `controller/web/fonts/` are distributed under the SIL Open Font License. The VC4 kernel module change is GPL-2.0, like the kernel it modifies.

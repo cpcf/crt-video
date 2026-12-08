@@ -3,7 +3,7 @@
   "short_name": "CRT Video",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#121419",
-  "theme_color": "#121419",
+  "background_color": "#727def",
+  "theme_color": "#727def",
   "icons": [{ "src": "/icon.png", "sizes": "180x180", "type": "image/png" }]
 }

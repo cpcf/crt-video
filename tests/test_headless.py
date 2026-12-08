@@ -279,7 +279,10 @@ class Controller(unittest.TestCase):
         status, body, headers = self.request('GET', '/', ok)
         self.assertIn(b'CRT Video', body)
         self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
-        for path in ('/app.js', '/app.css', '/manifest.webmanifest', '/icon.png', '/fonts/archivo.woff2'):
+        for path in ('/app.js', '/app.css', '/manifest.webmanifest', '/icon.png', '/fonts/archivo.woff2',
+                     '/fonts/nunito.woff2', '/soft/rocker.webp', '/soft/library.webp', '/soft/ruler.webp',
+                     '/soft/previous.webp', '/soft/next.webp', '/soft/sound.webp',
+                     '/soft/library-shell.webp', '/soft/library-blank.webp'):
             self.assertEqual(self.request('GET', path, ok)[0], 200, path)
         catalog = json.loads(self.request('GET', '/api/catalog', ok)[1])
         self.assertEqual({c['title'] for c in catalog}, {'Demo Film', 'Demo Series'})
